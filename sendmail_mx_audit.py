@@ -32,6 +32,7 @@ Run with --help for options.  Use --dry-run first.
 from __future__ import print_function
 
 import datetime
+import fnmatch
 import io
 import optparse
 import os
@@ -54,7 +55,7 @@ try:
 except NameError:
     read_input = input  # Python 3
 
-__version__ = '1.0.0'
+__version__ = '1.1.0'
 
 DEFAULT_FILE = '/etc/mail/local-host-names'
 DEFAULT_OTHER_FILES = ('virtusertable', 'access', 'mailertable', 'relay-domains')
@@ -340,6 +341,15 @@ class Result(object):
         return self
 
 
+def local_mx_match(host):
+    """Return the --local-mx pattern that matches an MX host name, or None."""
+    host = norm_name(host)
+    for pattern in OPTS.local_mx:
+        if fnmatch.fnmatchcase(host, pattern):
+            return pattern
+    return None
+
+
 def check_targets(res, targets, what):
     """
     targets: list of host names (MX hosts) to test against LOCAL_IPS.
@@ -348,6 +358,10 @@ def check_targets(res, targets, what):
     unknown = []
     described = []
     for host in targets:
+        pattern = local_mx_match(host)
+        if pattern:
+            res.details.append('%s %s matches --local-mx %s' % (what, host, pattern))
+            return res.set(KEEP, '%s %s matches --local-mx %s' % (what, host, pattern))
         ips, e = resolve_host(host)
         local = [ip for ip in ips if ip in LOCAL_IPS]
         res.details.append('%s %s -> %s' % (what, host, ', '.join(ips) or (e or 'no address')))
@@ -755,6 +769,10 @@ def parse_args(argv):
     p.add_option('-i', '--extra-ip', action='append', default=[], metavar='IP',
                  help='extra address that counts as this server, e.g. a public NAT address '
                       '(repeatable, or comma-separated)')
+    p.add_option('-m', '--local-mx', action='append', default=[], metavar='HOST',
+                 help='MX host name that counts as this server, whatever it resolves to; '
+                      'wildcards allowed, e.g. virdom.ezwv.com or "*.ezwv.com" '
+                      '(repeatable, or comma-separated)')
     p.add_option('-x', '--exclude', action='append', default=[], metavar='DOMAIN',
                  help='domain never to remove (repeatable, or comma-separated)')
     p.add_option('-r', '--resolver', default=None, metavar='IP',
@@ -786,6 +804,7 @@ def parse_args(argv):
         return out
 
     opts.extra_ip = split_list(opts.extra_ip)
+    opts.local_mx = [norm_name(x) for x in split_list(opts.local_mx)]
     opts.exclude = set(norm_name(x) for x in split_list(opts.exclude))
     if opts.resolver and not norm_ip(opts.resolver):
         p.error('--resolver must be an IP address')
@@ -819,10 +838,12 @@ def main(argv=None):
         LOCAL_IPS.add(n)
     public = sorted(ip for ip in LOCAL_IPS
                     if not ip.startswith('127.') and ip != '::1' and not ip.startswith('fe80:'))
-    if not public:
-        err('could not find any address for this server; use --extra-ip')
+    if not public and not OPTS.local_mx:
+        err('could not find any address for this server; use --extra-ip or --local-mx')
         return 1
-    print('This server\'s addresses: %s' % ', '.join(public))
+    print('This server\'s addresses: %s' % (', '.join(public) or 'none found'))
+    if OPTS.local_mx:
+        print('MX hosts that count as this server: %s' % ', '.join(OPTS.local_mx))
     if not OPTS.resolver and resolver_is_local():
         warn('/etc/resolv.conf points at this server. If this server also runs DNS for '
              'these domains, its old zones can hide the real answers. Consider '
@@ -931,7 +952,7 @@ def main(argv=None):
     if keep_count == 0:
         warn('NO domain was found to be hosted on this server. This usually means the '
              'server\'s public address is missing (NAT: use --extra-ip) or mail goes '
-             'through an outside filter. Answer no unless you are certain.')
+             'through an outside filter (use --local-mx). Answer no unless you are certain.')
     print('%d domain(s) will be removed from: %s'
           % (len(remove_list), ', '.join(p.path for p in changed)))
     if not confirm('Are you sure you want to modify these files?'):

@@ -13,13 +13,14 @@ For every domain in `local-host-names` the script:
 
 1. finds the zone the domain is in and that zone's authoritative name servers,
 2. asks those name servers directly (non-recursive) for the domain's MX records,
-3. resolves each MX host and checks whether one of its addresses belongs to this
-   server (read from `ip addr`, plus any `--extra-ip`). A domain with no MX
-   falls back to its A/AAAA record, as SMTP does.
+3. checks each MX host: it counts as this server if its name matches a
+   `--local-mx` pattern, or if one of its addresses belongs to this server
+   (read from `ip addr`, plus any `--extra-ip`). A domain with no MX falls
+   back to its A/AAAA record, as SMTP does.
 
 | Result    | When                                                                       | Action  |
 |-----------|----------------------------------------------------------------------------|---------|
-| `KEEP`    | an MX host (or, with no MX, the A/AAAA record) is this server               | kept    |
+| `KEEP`    | an MX host matches `--local-mx` or resolves to this server (or, with no MX, the A/AAAA record does) | kept |
 | `REMOVE`  | NXDOMAIN, null MX, MX/A points elsewhere, or no MX and no A/AAAA            | removed |
 | `UNKNOWN` | timeout, SERVFAIL, REFUSED or lame delegation: no clear answer              | kept    |
 | `SKIP`    | `localhost`, this server's own hostname, `[IP]` literals, `--exclude`       | kept    |
@@ -71,6 +72,7 @@ Common options:
 | `-n`, `--dry-run` | check and show the planned changes, change nothing |
 | `-f FILE` | local-host-names path (default `/etc/mail/local-host-names`) |
 | `-i IP`, `--extra-ip IP` | extra address that counts as this server, e.g. a public NAT address |
+| `-m HOST`, `--local-mx HOST` | MX host name that counts as this server, whatever it resolves to; wildcards allowed (`*.ezwv.com`) |
 | `-x DOMAIN`, `--exclude DOMAIN` | never remove this domain |
 | `-r IP`, `--resolver IP` | use this recursive resolver, e.g. `8.8.8.8` |
 | `-o FILE`, `--other-file FILE` | clean this file instead of the default related files (repeatable) |
@@ -87,9 +89,16 @@ Run `--help` for the full list.
 - **NAT:** if the server only has private addresses, pass its public address with
   `--extra-ip`, or every domain will look like it's hosted elsewhere. The script
   warns you if no domain at all is found to be hosted here.
-- **Outside spam filters:** if MX records point to a filtering service that relays
-  to this server, the domains will show as `REMOVE`. Use `--exclude`, or don't run
-  the script on such servers.
+- **Outside spam filters / shared MX names:** if MX records point to a filtering
+  service or a shared mail host name that relays to this server, list those
+  names with `--local-mx`, for example:
+
+  ```bash
+  python sendmail_mx_audit.py --dry-run --local-mx virdom.ezwv.com --local-mx '*.mailfilter.example'
+  ```
+
+  Quote wildcard patterns so the shell doesn't expand them. A pattern like
+  `*.ezwv.com` matches `virdom.ezwv.com` but not `ezwv.com` itself.
 - **Local DNS server:** if this server also runs BIND for these domains and
   `/etc/resolv.conf` points at it, old local zones can hide the real answers. The
   script warns you; use `--resolver 8.8.8.8`.
